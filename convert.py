@@ -1,6 +1,9 @@
 import sys, os, re, logging
-logging.disable(logging.CRITICAL)
 from pdf2docx import Converter
+try:
+    import arfix; arfix.install()
+except Exception:
+    pass
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -65,11 +68,6 @@ def fix_doc(path):
     allp = list(d.paragraphs)
     def walk(tables):
         for t in tables:
-            ar = AR.search(' '.join(c.text for r in t.rows for c in r.cells))
-            if ar:
-                tp = t._tbl.tblPr
-                if tp is not None and tp.find(qn('w:bidiVisual')) is None:
-                    tp.append(OxmlElement('w:bidiVisual'))
             for r in t.rows:
                 for c in r.cells:
                     allp.extend(c.paragraphs)
@@ -78,18 +76,38 @@ def fix_doc(path):
     for s in d.sections:
         allp.extend(s.header.paragraphs); allp.extend(s.footer.paragraphs)
     for p in allp: fix_par(p)
+    for t in d.tables:
+        for tr in t._tbl.iter(qn('w:trHeight')):
+            tr.set(qn('w:hRule'), 'atLeast')
     d.save(path)
 
-def convert(pdf):
-    out = os.path.splitext(pdf)[0] + '.docx'
+def convert(pdf, outdir=None, progress=None):
+    base = os.path.splitext(os.path.basename(pdf))[0]
+    folder = outdir or os.path.dirname(pdf)
+    out = os.path.join(folder, base + '.docx')
     n = 1
     while os.path.exists(out):
-        out = os.path.splitext(pdf)[0] + '_%d.docx' % n; n += 1
+        out = os.path.join(folder, base + '_%d.docx' % n); n += 1
     cv = Converter(pdf)
     try:
+        total = max(1, len(cv.fitz_doc))
+        if progress:
+            import logging as _lg
+            class H(_lg.Handler):
+                cnt = 0
+                def emit(self, rec):
+                    m = re.match(r'\((\d+)/(\d+)\) Page', rec.getMessage())
+                    if m:
+                        H.cnt += 1
+                        progress(min(95, int(95.0 * H.cnt / (2.0 * total))))
+            h = H(); h.setLevel(_lg.INFO)
+            root = _lg.getLogger(); root.addHandler(h); root.setLevel(_lg.INFO)
         cv.convert(out)
     finally:
         cv.close()
+        if progress:
+            try: root.removeHandler(h)
+            except Exception: pass
     try: fix_doc(out)
     except Exception: pass
     return out
