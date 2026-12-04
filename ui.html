@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF → Word</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Tahoma,"Segoe UI",Arial,sans-serif;background:#eef2f7;color:#1e293b}
+.wrap{max-width:760px;margin:0 auto;padding:20px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+h1{font-size:24px;margin:0}.sub{color:#64748b;font-size:14px;margin-top:4px}
+.lang{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:6px 14px;cursor:pointer;font-size:14px}
+#drop{background:#fff;border:3px dashed #94a3b8;border-radius:16px;padding:34px 16px;text-align:center}
+#drop.over{border-color:#16a34a;background:#f0fdf4}
+#drop .big{font-size:20px;margin-bottom:12px}
+.btn{display:inline-block;background:#2563eb;color:#fff;border:0;border-radius:10px;padding:12px 26px;font-size:18px;cursor:pointer}
+.btn:hover{background:#1d4ed8}.btn.green{background:#16a34a}.btn.gray{background:#64748b}.btn.small{padding:7px 14px;font-size:14px}
+#list{margin-top:18px}
+.item{background:#fff;border-radius:12px;padding:12px 14px;margin-bottom:10px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.name{font-weight:bold;word-break:break-all;direction:ltr;text-align:start}
+.bar{height:10px;background:#e2e8f0;border-radius:6px;margin:10px 0 6px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#2563eb;transition:width .3s}
+.ok .bar i{background:#16a34a}.err .bar i{background:#dc2626}
+.st{font-size:15px}.ok .st{color:#15803d}.err .st{color:#b91c1c}
+.acts{margin-top:8px}.acts .btn{margin-inline-end:8px}
+#foot{margin-top:18px;color:#64748b;font-size:13px;text-align:center}
+#all{margin-top:14px;text-align:center;display:none}
+</style></head><body><div class="wrap">
+<header><div><h1 id="t_title"></h1><div class="sub" id="t_sub"></div></div><button class="lang" id="langbtn">English</button></header>
+<div id="drop"><div class="big" id="t_drop"></div><button class="btn" id="choose"></button>
+<input type="file" id="file" accept=".pdf,application/pdf" multiple style="display:none"></div>
+<div id="list"></div>
+<div id="all"><button class="btn green" id="openfolder"></button> <button class="btn gray" id="again"></button></div>
+<div id="foot"></div>
+</div>
+<script>
+var T={ar:{title:"تحويل PDF إلى Word",sub:"يعمل بدون إنترنت 100% ويدعم العربية",drop:"اسحب ملفات PDF هنا أو اضغط الزر",choose:"اختيار ملفات PDF",
+wait:"في الانتظار...",work:"جاري التحويل...",done:"تم التحويل بنجاح",open:"فتح الملف",folder:"فتح المجلد",again:"تحويل ملفات أخرى",openall:"فتح مجلد الملفات",
+notpdf:"هذا الملف ليس PDF",lost:"انقطع الاتصال بالبرنامج. أغلق النافذة وشغّل البرنامج من جديد.",saved:"تُحفظ الملفات في: ",
+e_pwd:"الملف محمي بكلمة سر. أزل الحماية ثم أعد المحاولة.",e_scan:"الملف عبارة عن صور (مسح ضوئي) ولا يحتوي نصاً، لا يمكن تحويله بدقة.",e_bad:"الملف تالف أو غير مدعوم.",e_gen:"حدث خطأ أثناء التحويل.",
+lang:"English",ltr:"rtl"},
+en:{title:"PDF to Word",sub:"100% offline, Arabic supported",drop:"Drag PDF files here or press the button",choose:"Choose PDF files",
+wait:"Waiting...",work:"Converting...",done:"Converted successfully",open:"Open file",folder:"Open folder",again:"Convert more files",openall:"Open output folder",
+notpdf:"This file is not a PDF",lost:"Lost connection to the program. Close this window and start it again.",saved:"Files are saved in: ",
+e_pwd:"The file is password protected. Remove the protection and try again.",e_scan:"The file is scanned images with no text, it cannot be converted accurately.",e_bad:"The file is damaged or not supported.",e_gen:"An error happened during conversion.",
+lang:"العربية",ltr:"ltr"}};
+var L="ar",TOK="__TOKEN__",OUT="__OUT__",items=[],busy=false;
+function $(i){return document.getElementById(i)}
+function apply(){var t=T[L];document.documentElement.lang=L;document.documentElement.dir=t.ltr;
+$("t_title").innerHTML=t.title;$("t_sub").innerHTML=t.sub;$("t_drop").innerHTML=t.drop;$("choose").innerHTML=t.choose;$("langbtn").innerHTML=t.lang;
+$("openfolder").innerHTML=t.openall;$("again").innerHTML=t.again;$("foot").innerHTML=t.saved+'<span dir="ltr">'+OUT+'</span>';render()}
+function api(path,cb,body,method){var x=new XMLHttpRequest();x.open(method||"GET",path+(path.indexOf("?")<0?"?":"&")+"t="+TOK,true);
+x.onreadystatechange=function(){if(x.readyState==4){var j=null;try{j=JSON.parse(x.responseText)}catch(e){}cb(x.status,j)}};x.send(body||null)}
+function render(){var t=T[L],h="";for(var i=0;i<items.length;i++){var it=items[i],cls="",msg="";
+if(it.state=="queued")msg=t.wait;else if(it.state=="working")msg=t.work+" "+it.pct+"%";
+else if(it.state=="done"){cls="ok";msg=t.done}else{cls="err";msg=it.msg}
+h+='<div class="item '+cls+'"><div class="row"><div class="name">'+esc(it.name)+'</div></div><div class="bar"><i style="width:'+(it.state=="done"?100:it.pct)+'%"></i></div><div class="st">'+msg+'</div>';
+if(it.state=="done")h+='<div class="acts"><button class="btn small green" onclick="op('+i+',\'file\')">'+t.open+'</button><button class="btn small gray" onclick="op('+i+',\'folder\')">'+t.folder+'</button></div>';
+h+='</div>'}
+$("list").innerHTML=h;var fin=items.length>0&&!busy;$("all").style.display=fin?"block":"none"}
+function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;")}
+function op(i,w){api("/open?id="+items[i].id+"&what="+w,function(){})}
+function errmsg(code){var t=T[L];return t[code]||t.e_gen}
+function addFiles(files){for(var i=0;i<files.length;i++){var f=files[i];var it={name:f.name,state:"queued",pct:0,file:f,id:null,msg:"",code:""};
+if(!/\.pdf$/i.test(f.name)){it.state="error";it.code="notpdf";it.msg=T[L].notpdf}items.push(it)}render();next()}
+function next(){if(busy)return;for(var i=0;i<items.length;i++){if(items[i].state=="queued"){start(items[i]);return}}}
+function start(it){busy=true;it.state="working";render();
+api("/up?name="+encodeURIComponent(it.name),function(s,j){if(s!=200||!j){fail(it,"e_gen");return}it.id=j.id;poll(it)},it.file,"POST")}
+function fail(it,code){it.state="error";it.code=code;it.msg=errmsg(code);busy=false;render();next()}
+function poll(it){api("/st?id="+it.id,function(s,j){if(s!=200||!j){it.state="error";it.msg=T[L].lost;busy=false;render();return}
+if(j.state=="done"){it.state="done";it.pct=100;busy=false;render();next()}
+else if(j.state=="error"){fail(it,j.code)}else{it.pct=j.pct;render();setTimeout(function(){poll(it)},500)}})}
+$("choose").onclick=function(){$("file").click()};
+$("file").onchange=function(){addFiles(this.files);this.value=""};
+$("langbtn").onclick=function(){L=(L=="ar")?"en":"ar";for(var i=0;i<items.length;i++){if(items[i].state=="error")items[i].msg=items[i].code?errmsg(items[i].code):items[i].msg}apply()};
+$("openfolder").onclick=function(){api("/open?id=0&what=outdir",function(){})};
+$("again").onclick=function(){items=[];render();$("file").click()};
+var d=$("drop");d.ondragover=function(e){e.preventDefault();d.className="over"};d.ondragleave=function(){d.className=""};
+d.ondrop=function(e){e.preventDefault();d.className="";addFiles(e.dataTransfer.files)};
+document.ondragover=function(e){e.preventDefault()};document.ondrop=function(e){e.preventDefault()};
+setInterval(function(){api("/ping",function(){})},3000);
+if(location.hash=="#demo"||location.hash=="#demoen"){if(location.hash=="#demoen")L="en";
+items=[{name:"تقرير_التفتيش_2025.pdf",state:"done",pct:100},{name:"جدول الذخائر.pdf",state:"working",pct:46},{name:"مسح_ضوئي.pdf",state:"error",pct:0,code:"e_scan"},{name:"ملف_محمي.pdf",state:"error",pct:0,code:"e_pwd"},{name:"notes.txt",state:"error",pct:0,code:"notpdf"},{name:"قائمة.pdf",state:"queued",pct:0}];
+for(var k=0;k<items.length;k++){if(items[k].state=="error")items[k].msg=errmsg(items[k].code)}}
+apply();
+</script></body></html>
