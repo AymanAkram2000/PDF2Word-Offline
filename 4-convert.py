@@ -1,0 +1,104 @@
+import sys, os, re, logging
+logging.disable(logging.CRITICAL)
+from pdf2docx import Converter
+from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+AR = re.compile(u'[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]')
+ARF = "Arial"
+
+def fix_par(p):
+    el = p._p
+    txt = p.text
+    if not AR.search(txt):
+        return
+    pPr = el.get_or_add_pPr()
+    for b in pPr.findall(qn('w:bidi')): pPr.remove(b)
+    bidi = OxmlElement('w:bidi')
+    # schema order: bidi must come before jc; insert before jc/spacing/ind if present
+    anchor = None
+    for tag in ('w:adjustRightInd','w:snapToGrid','w:spacing','w:ind','w:contextualSpacing','w:mirrorIndents','w:suppressOverlap','w:jc','w:textDirection','w:textAlignment','w:outlineLvl','w:rPr'):
+        a = pPr.find(qn(tag))
+        if a is not None: anchor = a; break
+    if anchor is not None: anchor.addprevious(bidi)
+    else: pPr.append(bidi)
+    ind = pPr.find(qn('w:ind'))
+    if ind is not None:
+        l, r_ = ind.get(qn('w:left')), ind.get(qn('w:right'))
+        if r_ is not None: ind.set(qn('w:left'), r_)
+        if l is not None: ind.set(qn('w:right'), l)
+    jc = pPr.find(qn('w:jc'))
+    if jc is not None:
+        v = jc.get(qn('w:val'))
+        if v in ('right', 'left'): jc.set(qn('w:val'), 'left')   # 'left' = leading edge (physical right) in an RTL paragraph
+    elif ind is not None:
+        pass
+    for r in el.iter(qn('w:r')):
+        rPr = r.find(qn('w:rPr'))
+        if rPr is None:
+            rPr = OxmlElement('w:rPr'); r.insert(0, rPr)
+        t = ''.join(x.text or '' for x in r.iter(qn('w:t')))
+        if not AR.search(t): continue
+        f = rPr.find(qn('w:rFonts'))
+        if f is None:
+            f = OxmlElement('w:rFonts'); rPr.insert(0, f)
+        f.set(qn('w:cs'), f.get(qn('w:ascii')) or ARF)
+        sz = rPr.find(qn('w:sz'))
+        if sz is not None and rPr.find(qn('w:szCs')) is None:
+            s2 = OxmlElement('w:szCs'); s2.set(qn('w:val'), sz.get(qn('w:val'))); sz.addnext(s2)
+        bb = rPr.find(qn('w:b'))
+        if bb is not None and bb.get(qn('w:val')) not in ('0','false') and rPr.find(qn('w:bCs')) is None:
+            rPr.append(OxmlElement('w:bCs'))
+        for tt in r.iter(qn('w:t')):
+            x = tt.text or ''
+            m = re.match(u'^\\s*([.\u060C\u061B\u061F:!]+)\\s*(.*)$', x, re.S)
+            if m and AR.search(m.group(2)):
+                tt.text = m.group(2) + m.group(1)
+        if rPr.find(qn('w:rtl')) is None:
+            rtl = OxmlElement('w:rtl')
+            # rtl goes after most props; append at end is tolerated by Word except before lang; fine
+            lang = rPr.find(qn('w:lang'))
+            (lang.addprevious(rtl) if lang is not None else rPr.append(rtl))
+
+def fix_doc(path):
+    d = Document(path)
+    allp = list(d.paragraphs)
+    def walk(tables):
+        for t in tables:
+            ar = AR.search(' '.join(c.text for r in t.rows for c in r.cells))
+            if ar:
+                tp = t._tbl.tblPr
+                if tp is not None and tp.find(qn('w:bidiVisual')) is None:
+                    tp.append(OxmlElement('w:bidiVisual'))
+            for r in t.rows:
+                for c in r.cells:
+                    allp.extend(c.paragraphs)
+                    walk(c.tables)
+    walk(d.tables)
+    for s in d.sections:
+        allp.extend(s.header.paragraphs); allp.extend(s.footer.paragraphs)
+    for p in allp: fix_par(p)
+    d.save(path)
+
+def convert(pdf):
+    out = os.path.splitext(pdf)[0] + '.docx'
+    n = 1
+    while os.path.exists(out):
+        out = os.path.splitext(pdf)[0] + '_%d.docx' % n; n += 1
+    cv = Converter(pdf)
+    try:
+        cv.convert(out)
+    finally:
+        cv.close()
+    try: fix_doc(out)
+    except Exception: pass
+    return out
+
+if __name__ == '__main__':
+    ok = 0; bad = []
+    for f in sys.argv[1:]:
+        try:
+            print('OK|' + convert(f)); ok += 1
+        except Exception as e:
+            print('ERR|%s|%s' % (f, e))
+        sys.stdout.flush()
