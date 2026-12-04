@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+	"time"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -17,7 +17,7 @@ import (
 //go:embed rt.zip
 var rtZip []byte
 
-const version = "1"
+const version = "2"
 
 var (
 	user32   = syscall.NewLazyDLL("user32.dll")
@@ -128,13 +128,6 @@ func extract(dst string) error {
 }
 
 func main() {
-	files := os.Args[1:]
-	if len(files) == 0 {
-		files = pick()
-	}
-	if len(files) == 0 {
-		return
-	}
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
 		base = os.TempDir()
@@ -143,50 +136,17 @@ func main() {
 	if _, err := os.Stat(filepath.Join(rt, ".ok")); err != nil {
 		os.RemoveAll(rt)
 		if err := extract(rt); err != nil {
-			box("PDF → Word", "فشل تجهيز البرنامج: "+err.Error())
+			box("PDF → Word", "فشل تجهيز البرنامج / Setup failed: "+err.Error())
 			return
 		}
 	}
-	args := append([]string{filepath.Join(rt, "convert.py")}, files...)
-	cmd := exec.Command(filepath.Join(rt, "python.exe"), args...)
+	cmd := exec.Command(filepath.Join(rt, "python.exe"), filepath.Join(rt, "server.py"))
 	cmd.Dir = rt
 	cmd.Env = append(os.Environ(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8", "PYTHONDONTWRITEBYTECODE=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	start := time.Now()
 	out, err := cmd.CombinedOutput()
-	var ok, bad []string
-	for _, l := range strings.Split(string(out), "\n") {
-		l = strings.TrimSpace(l)
-		if strings.HasPrefix(l, "OK|") {
-			ok = append(ok, strings.TrimPrefix(l, "OK|"))
-		} else if strings.HasPrefix(l, "ERR|") {
-			bad = append(bad, strings.TrimPrefix(l, "ERR|"))
-		}
+	if err != nil && time.Since(start) < 15*time.Second {
+		box("PDF → Word", "تعذر تشغيل البرنامج / Could not start the program:\n"+err.Error()+"\n"+string(out))
 	}
-	msg := ""
-	if len(ok) > 0 {
-		msg += "تم تحويل " + itoa(len(ok)) + " ملف. الملفات بجوار ملفات الـ PDF:\n" + strings.Join(ok, "\n")
-	}
-	if len(bad) > 0 {
-		msg += "\n\nفشل:\n" + strings.Join(bad, "\n")
-	}
-	if msg == "" {
-		msg = "لم يتم التحويل."
-		if err != nil {
-			msg += "\n" + err.Error()
-		}
-		msg += "\n" + string(out)
-	}
-	box("PDF → Word", msg)
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	s := ""
-	for n > 0 {
-		s = string(rune('0'+n%10)) + s
-		n /= 10
-	}
-	return s
 }
